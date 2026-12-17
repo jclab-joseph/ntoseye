@@ -146,7 +146,6 @@ vbs/internals
 
 integrations/dap
 integrations/gdbserver
-integrations/jsonrpc
 integrations/mcp
 ```
 

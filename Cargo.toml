@@ -115,7 +115,7 @@ windows-sys = { version = "0.61.2", features = [
 ] }
 
 [features]
-default = ["cli", "mcp", "dap", "gdbserver", "jsonrpc", "python-embed"]
+default = ["cli", "mcp", "dap", "gdbserver", "python-embed"]
 # The command engine (parser, dispatcher, renderers) every host drives; the
 # interactive prompt itself needs `cli`. Off, the crate is the debugger core.
 repl = []
@@ -123,8 +123,6 @@ cli = ["repl", "dep:ctrlc", "dep:clap", "dep:dialoguer", "dep:mimalloc", "dep:nu
 mcp = ["repl", "dep:rmcp", "dep:schemars", "dep:serde", "dep:serde_json", "dep:tokio", "dep:tokio-util", "dep:axum", "dep:tower-http", "dep:anyhow"]
 dap = ["repl", "dep:serde_json", "dep:base64"]
 gdbserver = ["repl"]
-# JSON-RPC 2.0 over stdin/stdout: REPL lines in, their text and each
-# command's record (the value the Python SDK returns) out as JSON.
 jsonrpc = ["repl", "dep:serde_json", "dep:base64"]
 python = ["repl", "dep:pyo3", "pyo3/multiple-pymethods"]
 python-embed = ["python", "pyo3/auto-initialize", "dep:pyo3-build-config"]

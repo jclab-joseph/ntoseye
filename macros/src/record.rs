@@ -100,9 +100,9 @@ enum Mode {
 impl Mode {
     fn tokens(self) -> TokenStream {
         match self {
-            Self::Plain => quote!(crate::hosts::value::Plain),
-            Self::Hex => quote!(crate::hosts::value::Hex),
-            Self::Bytes => quote!(crate::hosts::value::Bytes),
+            Self::Plain => quote!(crate::hosts::python::record::Plain),
+            Self::Hex => quote!(crate::hosts::python::record::Hex),
+            Self::Bytes => quote!(crate::hosts::python::record::Bytes),
         }
     }
 }
@@ -590,16 +590,16 @@ fn class(
 fn shaped(push: TokenStream, class: TokenStream, has_impl: bool) -> TokenStream {
     let computed = has_impl.then(|| {
         quote! {
-            <Self as crate::hosts::value::RecordImpl>::computed(self, &mut fields);
+            <Self as crate::hosts::python::record::RecordImpl>::computed(self, &mut fields);
         }
     });
     quote! {
         #[allow(unused_mut)]
-        let mut fields: ::std::vec::Vec<(&'static str, crate::hosts::value::Value)> =
+        let mut fields: ::std::vec::Vec<(&'static str, crate::hosts::python::record::Value)> =
             ::std::vec::Vec::new();
         #push
         #computed
-        crate::hosts::value::Value::Record(crate::hosts::value::RecordFields {
+        crate::hosts::python::record::Value::Record(crate::hosts::python::record::RecordFields {
             fields,
             #[cfg(feature = "python")]
             class: #class,
@@ -607,13 +607,12 @@ fn shaped(push: TokenStream, class: TokenStream, has_impl: bool) -> TokenStream 
     }
 }
 
-/// `impl<M> ToValue<M> for Name`: the Python SDK's value, and the JSON-RPC
-/// host's.
+/// `impl<M> ToValue<M> for Name`.
 fn to_value(name: &Ident, body: TokenStream, hint: TokenStream) -> TokenStream {
     quote! {
         #[cfg(any(feature = "python", feature = "jsonrpc"))]
-        impl<M> crate::hosts::value::ToValue<M> for #name {
-            fn to_value(&self) -> crate::hosts::value::Value {
+        impl<M> crate::hosts::python::record::ToValue<M> for #name {
+            fn to_value(&self) -> crate::hosts::python::record::Value {
                 #body
             }
             #[cfg(feature = "python-stubs")]
@@ -755,9 +754,9 @@ fn structure(flags: Flags, mut item: ItemStruct) -> Result<TokenStream> {
                     "one field is flattened, keyed `kind`, with no `hex` or `bytes`",
                 ));
             }
-            let variants = quote!(<#ty as crate::hosts::value::Variants>);
+            let variants = quote!(<#ty as crate::hosts::python::record::Variants>);
             values.push(quote! {
-                fields.push((#key, crate::hosts::value::Value::Str(
+                fields.push((#key, crate::hosts::python::record::Value::Str(
                     ::std::string::String::from(#variants::kind(&self.#ident)),
                 )));
                 #variants::payload(&self.#ident, &mut fields);
@@ -777,7 +776,7 @@ fn structure(flags: Flags, mut item: ItemStruct) -> Result<TokenStream> {
         values.push(quote! {
             fields.push((
                 #key,
-                <#ty as crate::hosts::value::ToValue<#mode>>::to_value(&self.#ident),
+                <#ty as crate::hosts::python::record::ToValue<#mode>>::to_value(&self.#ident),
             ));
         });
         getters.push(Getter {
@@ -883,7 +882,7 @@ fn fieldless_enum(item: &mut ItemEnum) -> Result<TokenStream> {
     let name = &item.ident;
     let to_value = to_value(
         name,
-        quote!(crate::hosts::value::Value::Str(
+        quote!(crate::hosts::python::record::Value::Str(
             ::std::string::String::from(self.as_str())
         )),
         hint.clone(),
@@ -976,9 +975,9 @@ fn union(item: &mut ItemEnum) -> Result<TokenStream> {
         let mode = opts.mode.tokens();
         let ident = &variant.ident;
         arms.push(quote! {
-            Self::#ident(value) => <#ty as crate::hosts::value::ToValue<#mode>>::to_value(value),
+            Self::#ident(value) => <#ty as crate::hosts::python::record::ToValue<#mode>>::to_value(value),
         });
-        hints.push(quote!(<#ty as crate::hosts::value::ToValue<#mode>>::HINT));
+        hints.push(quote!(<#ty as crate::hosts::python::record::ToValue<#mode>>::HINT));
     }
     let hint = hints
         .into_iter()
@@ -1071,7 +1070,7 @@ fn tagged(flags: &Flags, item: &mut ItemEnum) -> Result<TokenStream> {
             pushes.push(quote! {
                 fields.push((
                     #key,
-                    <#ty as crate::hosts::value::ToValue<#mode>>::to_value(#binding),
+                    <#ty as crate::hosts::python::record::ToValue<#mode>>::to_value(#binding),
                 ));
             });
             getters.push(Getter {
@@ -1124,7 +1123,7 @@ fn tagged(flags: &Flags, item: &mut ItemEnum) -> Result<TokenStream> {
     let kind_hint = literal_hint(&kinds);
     let variants = quote! {
         #[cfg(any(feature = "python", feature = "jsonrpc"))]
-        impl crate::hosts::value::Variants for #name {
+        impl crate::hosts::python::record::Variants for #name {
             #[cfg(feature = "python")]
             type Kind = #kind_type;
 
@@ -1136,7 +1135,7 @@ fn tagged(flags: &Flags, item: &mut ItemEnum) -> Result<TokenStream> {
 
             fn payload(
                 &self,
-                fields: &mut ::std::vec::Vec<(&'static str, crate::hosts::value::Value)>,
+                fields: &mut ::std::vec::Vec<(&'static str, crate::hosts::python::record::Value)>,
             ) {
                 match self {
                     #(#payload_arms)*
@@ -1157,8 +1156,8 @@ fn tagged(flags: &Flags, item: &mut ItemEnum) -> Result<TokenStream> {
         pub enum #kind_type {}
 
         #[cfg(feature = "python")]
-        impl<M> crate::hosts::value::ToValue<M> for #kind_type {
-            fn to_value(&self) -> crate::hosts::value::Value {
+        impl<M> crate::hosts::python::record::ToValue<M> for #kind_type {
+            fn to_value(&self) -> crate::hosts::python::record::Value {
                 match *self {}
             }
             #[cfg(feature = "python-stubs")]
@@ -1191,14 +1190,14 @@ fn tagged(flags: &Flags, item: &mut ItemEnum) -> Result<TokenStream> {
     };
     let has_impl = flags.has_impl.is_some();
     let push = quote! {
-        fields.push(("kind", crate::hosts::value::Value::Str(
-            ::std::string::String::from(crate::hosts::value::Variants::kind(self)),
+        fields.push(("kind", crate::hosts::python::record::Value::Str(
+            ::std::string::String::from(crate::hosts::python::record::Variants::kind(self)),
         )));
-        crate::hosts::value::Variants::payload(self, &mut fields);
+        crate::hosts::python::record::Variants::payload(self, &mut fields);
     };
     let body = shaped(
         push,
-        quote!(crate::hosts::value::Variants::class(self)),
+        quote!(crate::hosts::python::record::Variants::class(self)),
         has_impl,
     );
     let to_value = to_value(&name, body, class_hint(&name));
@@ -1324,8 +1323,8 @@ fn variant_subclass(
         pub enum #kind_type {}
 
         #[cfg(feature = "python")]
-        impl<M> crate::hosts::value::ToValue<M> for #kind_type {
-            fn to_value(&self) -> crate::hosts::value::Value {
+        impl<M> crate::hosts::python::record::ToValue<M> for #kind_type {
+            fn to_value(&self) -> crate::hosts::python::record::Value {
                 match *self {}
             }
             #[cfg(feature = "python-stubs")]
@@ -1519,7 +1518,7 @@ fn implementation(mut item: ItemImpl) -> Result<TokenStream> {
         )?;
         let mode = opts.mode.tokens();
         values.push(quote! {
-            fields.push((#key, <#ty as crate::hosts::value::ToValue<#mode>>::to_value(&self.#ident())));
+            fields.push((#key, <#ty as crate::hosts::python::record::ToValue<#mode>>::to_value(&self.#ident())));
         });
         getters.push(Getter {
             key,
@@ -1548,10 +1547,10 @@ fn implementation(mut item: ItemImpl) -> Result<TokenStream> {
         #item
 
         #[cfg(any(feature = "python", feature = "jsonrpc"))]
-        impl crate::hosts::value::RecordImpl for #name {
+        impl crate::hosts::python::record::RecordImpl for #name {
             fn computed(
                 &self,
-                fields: &mut ::std::vec::Vec<(&'static str, crate::hosts::value::Value)>,
+                fields: &mut ::std::vec::Vec<(&'static str, crate::hosts::python::record::Value)>,
             ) {
                 #(#values)*
             }

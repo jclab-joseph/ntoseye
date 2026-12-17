@@ -137,8 +137,6 @@ pub mod native;
 #[cfg(feature = "cli")]
 mod palette;
 mod remote;
-#[cfg(feature = "jsonrpc")]
-pub mod results;
 mod stop;
 mod terminal;
 #[cfg(feature = "cli")]
@@ -424,10 +422,6 @@ pub enum RemoteClient {
     Dap,
     /// `monitor` commands from a GDB remote client, which owns run control.
     Gdb,
-    /// The JSON-RPC `execute` method. As over MCP, a resume waits within the
-    /// call's deadline, and `quit` is refused (the client sends `shutdown`
-    /// or closes stdin).
-    JsonRpc,
 }
 
 /// Everything a [`ReplState`] owns besides its session borrow. A host that

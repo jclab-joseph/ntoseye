@@ -1052,10 +1052,7 @@ impl ReplState<'_> {
     pub fn gate_remote_command(&mut self, spec: &CommandSpec, typed: &str) -> Option<Flow> {
         let client = match self.context {
             DispatchContext::Remote(client)
-                if matches!(
-                    client,
-                    RemoteClient::Mcp | RemoteClient::Sdk | RemoteClient::JsonRpc
-                ) =>
+                if matches!(client, RemoteClient::Mcp | RemoteClient::Sdk) =>
             {
                 client
             }
@@ -1088,10 +1085,7 @@ impl ReplState<'_> {
             }
             self.unseen_stop_rendered = true;
         }
-        if matches!(client, RemoteClient::Mcp | RemoteClient::JsonRpc)
-            && self.unseen_stop_rendered
-            && moves
-        {
+        if client == RemoteClient::Mcp && self.unseen_stop_rendered && moves {
             outln!(
                 "the target stopped (above); '{name}' was not run so the stop is not \
                  skipped. Re-issue it to continue."
