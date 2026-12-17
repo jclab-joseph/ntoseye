@@ -186,6 +186,15 @@ enum Command {
     /// names, and then serves one client at a time until you interrupt it.
     #[cfg(feature = "gdbserver")]
     Gdbserver(GdbserverCommand),
+    /// Serve JSON-RPC 2.0 over stdin and stdout, one request and one
+    /// response per line, with each command's result as JSON
+    ///
+    /// The server attaches to the target that --backend/--connect/--dump
+    /// names. `execute` runs a REPL line and returns its text with each
+    /// command's record, `analyze` returns the !analyze report, `status` the
+    /// run state, and `shutdown` (or the end of stdin) releases the target.
+    #[cfg(feature = "jsonrpc")]
+    Jsonrpc,
 }
 
 #[cfg(feature = "mcp")]
@@ -618,6 +627,11 @@ fn run(cli: Cli) -> Result<i32> {
                 };
                 gdbserver::run(spec, &gdbserver_args.listen)
             }
+            #[cfg(feature = "jsonrpc")]
+            Command::Jsonrpc => crate::hosts::jsonrpc::run(match args.dump.as_ref() {
+                Some(dump) => TargetSpec::Dump(dump.clone()),
+                None => live_spec(&args, backend),
+            }),
         };
         return result.map(|()| 0);
     }
