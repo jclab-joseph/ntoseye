@@ -11,7 +11,7 @@
 
 use std::cell::RefCell;
 
-use crate::hosts::value::{ToValue, Value};
+use crate::hosts::python::record::{ToValue, Value};
 
 /// One command's result: its canonical name (`!analyze` for `analyze`) and
 /// its record, `Null` when it has none.
@@ -48,9 +48,9 @@ pub fn capture_results<R>(f: impl FnOnce() -> R) -> (R, Vec<CommandResult>) {
 }
 
 /// Offer a command's result: `value` is called, and its value kept, only
-/// inside [`capture_results`]. `#[command]` handlers call this.
+/// inside [`capture_results`]. [`offer!`] calls this.
 #[doc(hidden)]
-pub fn offer(command: &'static str, value: impl FnOnce() -> Option<Value>) {
+pub fn keep(command: &'static str, value: impl FnOnce() -> Option<Value>) {
     let capturing = RESULTS.with(|results| results.borrow().is_some());
     if !capturing {
         return;
@@ -62,6 +62,20 @@ pub fn offer(command: &'static str, value: impl FnOnce() -> Option<Value>) {
         }
     });
 }
+
+/// Offer a command's result, `offer!(name, value)`: what every `#[command]`
+/// handler runs before it renders. It expands where the result's type is
+/// concrete, which [`Structured`] needs.
+macro_rules! offer {
+    ($command:expr, $result:expr) => {
+        $crate::hosts::jsonrpc::results::keep($command, || {
+            #[allow(unused_imports)]
+            use $crate::hosts::jsonrpc::results::{ViaNothing as _, ViaToValue as _};
+            (&$crate::hosts::jsonrpc::results::Structured(&$result)).structured()
+        })
+    };
+}
+pub(crate) use offer;
 
 /// A command's result, whose value tree [`ViaToValue`] gives when its type
 /// has one and [`ViaNothing`] (`None`) when it has not. The handler calls
@@ -113,13 +127,13 @@ mod tests {
 
     #[test]
     fn results_are_kept_only_while_captured_and_per_call() {
-        offer("outside", || panic!("converted outside a capture"));
+        keep("outside", || panic!("converted outside a capture"));
         let ((), outer) = capture_results(|| {
-            offer("first", || Some(Value::Num(1)));
-            let ((), inner) = capture_results(|| offer("inner", || Some(Value::Num(2))));
+            keep("first", || Some(Value::Num(1)));
+            let ((), inner) = capture_results(|| keep("inner", || Some(Value::Num(2))));
             assert_eq!(inner.len(), 1);
-            offer("none", || None);
-            offer("last", || Some(Value::Num(3)));
+            keep("none", || None);
+            keep("last", || Some(Value::Num(3)));
         });
         let commands: Vec<&str> = outer.iter().map(|result| result.command).collect();
         assert_eq!(commands, ["first", "none", "last"]);

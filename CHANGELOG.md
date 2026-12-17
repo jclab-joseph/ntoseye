@@ -15,10 +15,6 @@ Keeping this file:
 
 ## Unreleased
 
-### Added
-
-- `ntoseye jsonrpc` serves the debugger as JSON-RPC 2.0 over stdin and stdout, one request and one response per line, for programs that want results as JSON instead of text: `ntoseye --dump crash.dmp jsonrpc`. `execute` runs a REPL line and returns its text with each command's record, in the shape the Python SDK's `to_dict()` gives; `analyze` returns the `!analyze` report alone (`verbose`, `hang`, `show`); `status` returns the run state; `shutdown` releases the target. Run control works as over MCP. See [JSON-RPC integration](https://ntoseye.com/integrations/jsonrpc/).
-
 ### Fixed
 
 - On a triage dump, `!analyze -v` lists the unloaded drivers with their names and address ranges. They were read 8 bytes early, from the list's count instead of its first entry, so the names were garbled and the ranges were wrong.

@@ -10,12 +10,14 @@
 //! text with every command's record (`results`): the record the command
 //! rendered as that text, the value the Python SDK's method of the same
 //! command returns, written as its `to_dict()` is (see [`write_json`]).
-//! `analyze` is `!analyze`'s record alone, `status` the run state, and
+//! `analyze` is `!analyze`'s record alone, built as the SDK's `triage()`,
+//! `hang()` and `decode_bugcheck()` build it, `status` the run state, and
 //! `shutdown` (or closing stdin) releases the target and ends the server.
 //!
-//! Run control is MCP's: a resuming command waits up to `timeout_ms` for the
-//! next stop, and otherwise hands control back with the target running,
-//! which the server services between requests. See
+//! Run control is MCP's, and the REPL sees `execute` as an MCP client: a
+//! resuming command waits up to `timeout_ms` for the next stop, and
+//! otherwise hands control back with the target running, which the server
+//! services between requests. See
 //! `docs/integrations/jsonrpc.md` for the methods' parameters and results.
 
 use std::fmt::Write as _;
@@ -29,15 +31,23 @@ use base64::Engine as _;
 use serde_json::{Map, Value as Json, json};
 
 use crate::TargetSpec;
+use crate::analysis::triage_report::TriageReport;
+use crate::analysis::triage_report::hang::{BugcheckDecoding, gather_hang_report};
+use crate::analysis::triage_report::power_failure_finding;
+use crate::backend::dbg_backend::BugcheckInfo;
 use crate::base::error::Result;
 use crate::base::output;
-use crate::hosts::repl::results::{CommandResult, capture_results};
+use crate::hosts::python::record::{Diagnosed, Plain, RecordFields, ToValue, Value};
 use crate::hosts::repl::{
     RemoteClient, ReplStore, StopWaitBudget, open_session, run_remote_command,
 };
 use crate::hosts::termination;
-use crate::hosts::value::{Diagnosed, Plain, RecordFields, ToValue, Value};
+use crate::nt::bugchecks::analyze_bugcheck;
 use crate::session::Session;
+
+use self::results::{CommandResult, capture_results};
+
+pub mod results;
 
 /// How often the server services a running target between requests.
 const IDLE_TICK: Duration = Duration::from_millis(20);
@@ -47,16 +57,13 @@ const DEFAULT_TIMEOUT_MS: u64 = 10_000;
 /// request at a time, always reads the next one.
 const MAX_TIMEOUT_MS: u64 = 300_000;
 
-/// The canonical name `!analyze`'s result is offered under.
-const ANALYZE: &str = "!analyze";
-
 const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
 const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
 const INTERNAL_ERROR: i64 = -32603;
-/// A server error (the range JSON-RPC leaves to the server): the command
-/// ran and failed; `data` holds its text and the run state.
+/// A server error (the range JSON-RPC leaves to the server): `analyze`
+/// could not read the target.
 const COMMAND_FAILED: i64 = -32000;
 
 /// Attach to `spec` and serve requests from stdin until `shutdown`, the end
@@ -316,10 +323,13 @@ impl Server {
                 Ok(run.into_value())
             }
             "analyze" => {
-                let mut params = Params::new(params, &["verbose", "hang", "show", "timeout_ms"])?;
-                let line = analyze_line(&mut params)?;
-                let timeout = params.timeout_ms()?;
-                self.execute(&line, timeout).into_result(ANALYZE)
+                let mut params = Params::new(params, &["verbose", "hang", "show"])?;
+                let verbose = params.flag("verbose")?;
+                let hang = params.flag("hang")?;
+                let show = show_param(&mut params)?;
+                let (analysis, text) = output::capture(|| self.analyze(verbose, hang, show));
+                eprint!("{text}");
+                analysis
             }
             "status" => {
                 Params::new(params, &[])?;
@@ -339,6 +349,40 @@ impl Server {
         }
     }
 
+    /// `!analyze [-v] [-hang] [-show ...]`'s records, read as the command
+    /// reads them: `{show, report, hang}`. `report` comes without `-show`
+    /// and `-hang`, or with `-show` and `verbose`, as at the prompt.
+    fn analyze(
+        &mut self,
+        verbose: bool,
+        hang: bool,
+        show: Option<BugcheckInfo>,
+    ) -> std::result::Result<Value, RpcError> {
+        let session = &mut self.session;
+        if hang || show.is_some() {
+            session.target.require_kernel().map_err(|error| {
+                let option = if show.is_some() { "show" } else { "hang" };
+                RpcError::new(COMMAND_FAILED, format!("analyze {option}: {error}"))
+            })?;
+        }
+        let show = show.map(|info| BugcheckDecoding {
+            analysis: analyze_bugcheck(&session.target, &info),
+            power: power_failure_finding(session, info.code, &info.parameters),
+        });
+        let (report, hang) = if hang {
+            (None, Some(gather_hang_report(session)))
+        } else if show.is_none() || verbose {
+            (Some(TriageReport::build(session)), None)
+        } else {
+            (None, None)
+        };
+        Ok(Value::Object(vec![
+            ("show", ToValue::<Plain>::to_value(&show)),
+            ("report", ToValue::<Plain>::to_value(&report)),
+            ("hang", ToValue::<Plain>::to_value(&hang)),
+        ]))
+    }
+
     /// Run `line` as the REPL would, and collect its text, its commands'
     /// records, and the guest's debug output since the previous call.
     fn execute(&mut self, line: &str, timeout: Duration) -> Execution {
@@ -347,7 +391,8 @@ impl Server {
             run_remote_command(
                 &mut self.session,
                 &mut self.repl,
-                RemoteClient::JsonRpc,
+                // MCP's policy is JSON-RPC's (bounded waits, `quit` refused).
+                RemoteClient::Mcp,
                 line,
                 budget,
             )
@@ -398,43 +443,6 @@ impl Execution {
             ),
             ("status", self.status),
         ])
-    }
-
-    /// The record `command` returned, or an error with the line's text when
-    /// it returned none (the command failed or was refused).
-    fn into_result(mut self, command: &str) -> std::result::Result<Value, RpcError> {
-        let found = self
-            .results
-            .iter()
-            .rposition(|result| result.command == command);
-        match found {
-            // The line is the one command: a record means it ran, even
-            // when it also reported an error on the way (a part it could
-            // not read), which the record's `warnings` hold.
-            Some(index) => Ok(self.results.swap_remove(index).value),
-            _ => {
-                let message = self
-                    .output
-                    .lines()
-                    .find(|line| line.starts_with("error"))
-                    .unwrap_or("the command failed")
-                    .to_string();
-                let mut data = String::new();
-                let status = std::mem::replace(&mut self.status, Value::Null);
-                write_json(
-                    &Value::Object(vec![
-                        ("output", Value::Str(self.output)),
-                        ("status", status),
-                    ]),
-                    &mut data,
-                );
-                Err(RpcError {
-                    code: COMMAND_FAILED,
-                    message,
-                    data: serde_json::from_str(&data).ok(),
-                })
-            }
-        }
     }
 }
 
@@ -492,47 +500,43 @@ impl Params {
     }
 }
 
-/// The `!analyze` line `analyze`'s parameters ask for: `verbose` is `-v`,
-/// `hang` is `-hang`, and `show` (`{code, parameters}`) is `-show`.
-fn analyze_line(params: &mut Params) -> std::result::Result<String, RpcError> {
-    let mut line = String::from(ANALYZE);
-    if params.flag("verbose")? {
-        line.push_str(" -v");
-    }
-    if params.flag("hang")? {
-        line.push_str(" -hang");
-    }
-    if let Some(show) = params.take("show") {
-        let Json::Object(show) = show else {
-            return Err(RpcError::invalid_params(
-                "show is an object: {code, parameters}",
-            ));
-        };
-        let mut show = Params::new(show, &["code", "parameters"])?;
-        let code = show
-            .take("code")
-            .and_then(|code| code.as_u64())
-            .and_then(|code| u32::try_from(code).ok())
-            .ok_or_else(|| RpcError::invalid_params("show.code is a 32-bit bugcheck code"))?;
-        let _ = write!(line, " -show {code:#x}");
-        match show.take("parameters") {
-            None => {}
-            Some(Json::Array(parameters)) if parameters.len() <= 4 => {
-                for parameter in parameters {
-                    let parameter = parameter.as_u64().ok_or_else(|| {
-                        RpcError::invalid_params("show.parameters are 64-bit numbers")
-                    })?;
-                    let _ = write!(line, " {parameter:#x}");
-                }
-            }
-            Some(_) => {
-                return Err(RpcError::invalid_params(
-                    "show.parameters is a list of at most 4 numbers",
-                ));
+/// `analyze`'s `show` (`{code, parameters}`): the bugcheck `-show` decodes.
+fn show_param(params: &mut Params) -> std::result::Result<Option<BugcheckInfo>, RpcError> {
+    let Some(show) = params.take("show") else {
+        return Ok(None);
+    };
+    let Json::Object(show) = show else {
+        return Err(RpcError::invalid_params(
+            "show is an object: {code, parameters}",
+        ));
+    };
+    let mut show = Params::new(show, &["code", "parameters"])?;
+    let code = show
+        .take("code")
+        .and_then(|code| code.as_u64())
+        .and_then(|code| u32::try_from(code).ok())
+        .ok_or_else(|| RpcError::invalid_params("show.code is a 32-bit bugcheck code"))?;
+    let mut parameters = [0u64; 4];
+    match show.take("parameters") {
+        None => {}
+        Some(Json::Array(values)) if values.len() <= 4 => {
+            for (slot, value) in parameters.iter_mut().zip(values) {
+                *slot = value.as_u64().ok_or_else(|| {
+                    RpcError::invalid_params("show.parameters are 64-bit numbers")
+                })?;
             }
         }
+        Some(_) => {
+            return Err(RpcError::invalid_params(
+                "show.parameters is a list of at most 4 numbers",
+            ));
+        }
     }
-    Ok(line)
+    Ok(Some(BugcheckInfo {
+        code,
+        parameters,
+        driver: None,
+    }))
 }
 
 fn error_response(id: &Json, error: &RpcError) -> String {
@@ -676,30 +680,28 @@ mod tests {
         let mut server = server();
         let response = call(
             &mut server,
-            r#"{"jsonrpc":"2.0","id":1,"method":"execute","params":{"line":"analyze -hang; .echo hi"}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"execute","params":{"line":"bl; .echo hi"}}"#,
         );
         assert_eq!(response["id"], 1);
         let result = &response["result"];
         assert_eq!(result["ok"], true, "{response}");
-        let output = result["output"].as_str().unwrap();
         assert!(
-            output.contains("hang analysis") && output.contains("hi"),
-            "{output}"
+            result["output"].as_str().unwrap().contains("hi"),
+            "{response}"
         );
         assert_eq!(result["status"]["running"], false);
-        // One entry per command, under its canonical name: `!analyze`'s
-        // record, and `null` for `.echo`, which only prints.
+        // One entry per command, under its canonical name: `bl`'s list,
+        // and `null` for `.echo`, which only prints.
         let results = result["results"].as_array().unwrap();
         assert_eq!(results.len(), 2, "{results:?}");
-        assert_eq!(results[0]["command"], "!analyze");
-        assert!(results[0]["value"]["hang"].is_object(), "{results:?}");
-        assert_eq!(results[0]["value"]["report"], Json::Null);
+        assert_eq!(results[0]["command"], "bl");
+        assert!(results[0]["value"].is_array(), "{results:?}");
         assert_eq!(results[1]["command"], ".echo");
         assert_eq!(results[1]["value"], Json::Null);
     }
 
     #[test]
-    fn analyze_returns_the_record_alone() {
+    fn analyze_returns_the_records_the_line_asks_for() {
         let mut server = server();
         let response = call(
             &mut server,
@@ -708,7 +710,14 @@ mod tests {
         let result = &response["result"];
         assert!(result["hang"]["processors"].is_array(), "{response}");
         assert_eq!(result["show"], Json::Null);
-        assert_eq!(result["verbose"], false);
+        assert_eq!(result["report"], Json::Null);
+        let response = call(
+            &mut server,
+            r#"{"jsonrpc":"2.0","id":2,"method":"analyze","params":{"show":{"code":10,"parameters":[1,2]}}}"#,
+        );
+        let result = &response["result"];
+        assert_eq!(result["show"]["analysis"]["code"], 10, "{response}");
+        assert_eq!(result["report"], Json::Null);
     }
 
     #[test]
@@ -786,43 +795,23 @@ mod tests {
     }
 
     #[test]
-    fn analyze_asks_for_the_line_its_parameters_name() {
-        let line = |params: Json| {
+    fn show_names_the_bugcheck_to_decode() {
+        let show = |params: Json| {
             let Json::Object(params) = params else {
                 unreachable!()
             };
-            analyze_line(&mut Params::new(params, &["verbose", "hang", "show"]).unwrap())
+            show_param(&mut Params::new(params, &["show"]).unwrap())
+                .map(|info| info.map(|info| (info.code, info.parameters)))
                 .map_err(|error| error.message)
         };
-        assert_eq!(line(json!({})).unwrap(), "!analyze");
+        assert_eq!(show(json!({})).unwrap(), None);
         assert_eq!(
-            line(json!({"verbose": true, "hang": false})).unwrap(),
-            "!analyze -v"
-        );
-        assert_eq!(
-            line(json!({"show": {"code": 0x9f, "parameters": [3, 18446744073709551615u64]}}))
+            show(json!({"show": {"code": 0x9f, "parameters": [3, 18446744073709551615u64]}}))
                 .unwrap(),
-            "!analyze -show 0x9f 0x3 0xffffffffffffffff"
+            Some((0x9f, [3, u64::MAX, 0, 0]))
         );
-        assert!(line(json!({"show": {"code": 1, "parameters": [1, 2, 3, 4, 5]}})).is_err());
-    }
-
-    #[test]
-    fn analyze_without_a_record_is_an_error_with_the_text() {
-        let failed = Execution {
-            ok: false,
-            output: "error: !analyze -show: not a kernel\n".to_string(),
-            results: Vec::new(),
-            dbgprint: Vec::new(),
-            status: Value::Null,
-        };
-        let Err(error) = failed.into_result(ANALYZE) else {
-            panic!("no record is an error");
-        };
-        assert_eq!(error.code, COMMAND_FAILED);
-        assert_eq!(error.message, "error: !analyze -show: not a kernel");
-        let data = error.data.unwrap();
-        assert!(data["output"].as_str().unwrap().contains("not a kernel"));
+        assert!(show(json!({"show": {"code": 1, "parameters": [1, 2, 3, 4, 5]}})).is_err());
+        assert!(show(json!({"show": {"parameters": [1]}})).is_err());
     }
 
     #[test]
@@ -850,7 +839,7 @@ mod tests {
             response["result"]["output"]
                 .as_str()
                 .unwrap()
-                .contains("send shutdown"),
+                .contains("ends the interactive REPL"),
             "{response}"
         );
         assert!(!server.done);

@@ -27,7 +27,6 @@ impl ReplState<'_> {
             DispatchContext::Remote(RemoteClient::Dap) => "a DAP client",
             DispatchContext::Remote(RemoteClient::Sdk) => "the Python SDK",
             DispatchContext::Remote(RemoteClient::Gdb) => "a GDB client",
-            DispatchContext::Remote(RemoteClient::JsonRpc) => "a JSON-RPC client",
         };
         Some(format!(
             "'{SHELL}' runs host programs, which {source} may not start; run it at the \
@@ -230,7 +229,6 @@ mod tests {
             DispatchContext::Remote(RemoteClient::Dap),
             DispatchContext::Remote(RemoteClient::Sdk),
             DispatchContext::Remote(RemoteClient::Gdb),
-            DispatchContext::Remote(RemoteClient::JsonRpc),
         ] {
             // Nested in a loop too, which runs its body in the same context.
             let line = format!(

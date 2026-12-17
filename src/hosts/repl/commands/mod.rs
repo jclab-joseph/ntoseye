@@ -270,12 +270,6 @@ impl ReplState<'_> {
             DispatchContext::Remote(RemoteClient::Sdk) if spec.flow == Flow::Quit => Some(format!(
                 "'{name}' ends the interactive REPL; call close() to release the session"
             )),
-            DispatchContext::Remote(RemoteClient::JsonRpc) if spec.flow == Flow::Quit => {
-                Some(format!(
-                    "'{name}' ends the interactive REPL; send shutdown or close stdin to \
-                     release the session"
-                ))
-            }
             DispatchContext::Remote(RemoteClient::Dap) if spec.flow == Flow::Quit => Some(format!(
                 "'{name}' ends the interactive REPL; disconnect from the client to end the \
                  debug session"

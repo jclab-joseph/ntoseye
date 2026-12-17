@@ -1295,21 +1295,10 @@ impl Command {
             many => quote!((#(#many),*)),
         };
         let returns_flow = self.returns_flow();
-        // Before it renders, the result is offered to a host that keeps
-        // the records a line returned (JSON-RPC): see `repl::results`.
+        // The JSON-RPC host keeps each result before it renders.
         let canonical = &self.options.names[0];
-        let offer = |result: &Ident| {
-            quote! {
-                #[cfg(feature = "jsonrpc")]
-                crate::hosts::repl::results::offer(#canonical, || {
-                    #[allow(unused_imports)]
-                    use crate::hosts::repl::results::{ViaNothing as _, ViaToValue as _};
-                    (&crate::hosts::repl::results::Structured(&#result)).structured()
-                });
-            }
-        };
-        let offer_value = offer(&value);
-        let offer_values = offer(&values);
+        let offer = |result: &Ident| quote!(#[cfg(feature = "jsonrpc")] crate::hosts::jsonrpc::results::offer!(#canonical, #result););
+        let (offer_value, offer_values) = (offer(&value), offer(&values));
         let run = match self.args.iter().find(|arg| arg.each.is_some()) {
             _ if returns_flow => quote!(self::#function(#receiver, #(#call_args),*)),
             // The REPL drives the motion and renders the stop.
@@ -1324,10 +1313,7 @@ impl Command {
             _ if self.is_run() => quote! {
                 let #cancel = crate::hosts::repl::run_cancel(#state.stop_wait.as_ref());
                 match self::#function(#receiver, #(#call_args),*) {
-                    Ok(#value) => {
-                        #offer_value
-                        crate::hosts::repl::Render::render(&#value, #state, #options)
-                    }
+                    Ok(#value) => { #offer_value crate::hosts::repl::Render::render(&#value, #state, #options) }
                     Err(#error) => crate::hosts::repl::report_error(#state, &#error),
                 }
                 Ok(())
@@ -1345,17 +1331,13 @@ impl Command {
                             }
                         }
                     }
-                    #offer_values
-                    crate::hosts::repl::Render::render(&#values, #state, #options);
+                    #offer_values crate::hosts::repl::Render::render(&#values, #state, #options);
                     Ok(())
                 }
             }
             None => quote! {
                 match self::#function(#receiver, #(#call_args),*) {
-                    Ok(#value) => {
-                        #offer_value
-                        crate::hosts::repl::Render::render(&#value, #state, #options)
-                    }
+                    Ok(#value) => { #offer_value crate::hosts::repl::Render::render(&#value, #state, #options) }
                     Err(#error) => crate::hosts::repl::report_error(#state, &#error),
                 }
                 Ok(())

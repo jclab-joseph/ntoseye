@@ -1,3 +1,7 @@
+---
+orphan: true
+---
+
 # JSON-RPC integration
 
 `ntoseye jsonrpc` serves the debugger over [JSON-RPC 2.0](https://www.jsonrpc.org/specification) on stdin and stdout, for a program that wants each command's result as JSON instead of text. You run REPL lines as you type them at the prompt. With each line's text, the server returns the record that every command on it rendered: the value that the [Python SDK](../scripting/sdk.md) method of the same command returns, in the shape that its `to_dict()` gives.
@@ -52,22 +56,21 @@ The result:
 
 - `ok` is false when a command on the line reported an error or was refused. `output` then says why. The line stops at that command, as it does at the prompt.
 - `output` is the text that the prompt shows, without colors.
-- `results` has one entry for each command that returned a result, in the order that they ran. `command` is the command's canonical name, the first name that `help` lists (`!analyze` for `analyze`, and `kn` for `k`). `value` is the command's record, or `null` for a command that only prints, such as `.echo`. A command that failed adds no entry. Neither does a command that moves the target (`g`, `p`, `t`), because `status` reports the stop, or a command that runs other commands (`.foreach`), because each of those commands adds its own entry.
+- `results` has one entry for each command that returned a result, in the order that they ran. `command` is the command's canonical name, the first name that `help` lists (`!analyze` for `analyze`, and `kn` for `k`). `value` is the command's record, or `null` for a command that only prints, such as `.echo`, or whose result has no record. `!analyze` is one of these: use the `analyze` method for its records. A command that failed adds no entry. Neither does a command that moves the target (`g`, `p`, `t`), because `status` reports the stop, or a command that runs other commands (`.foreach`), because each of those commands adds its own entry.
 - `dbgprint` holds the guest's `DbgPrint` lines since the previous `execute`.
 - `status` is the run state, the SDK's `RunStatus` record: whether the target runs, the selected thread, and where it stopped.
 
 ### analyze
 
-Returns the `!analyze` record alone, without the text.
+Returns the records that `!analyze` shows, without the text. The server reads them as the SDK's `dbg.inspect.triage()`, `dbg.inspect.hang()`, and `dbg.inspect.decode_bugcheck()` do.
 
 | Parameter | Type | Description |
 | --- | --- | --- |
-| `verbose` | boolean | `-v`. The record is complete either way; this only affects the text. |
+| `verbose` | boolean | `-v`. With `show`, also returns `report`, as `!analyze -show ... -v` shows the report. Otherwise it changes nothing, because the record is always complete. |
 | `hang` | boolean | `-hang`: triage the waits on each processor. The target must be a kernel. |
 | `show` | object | `-show`: `{"code": <bugcheck code>, "parameters": [p1, p2, p3, p4]}`, where `parameters` is optional. The target must be a kernel. |
-| `timeout_ms` | number | As for `execute`. |
 
-The result is `{show, report, hang, verbose}`:
+The result is `{show, report, hang}`:
 
 - `report` is the crash triage report (the SDK's `dbg.inspect.triage()`), or `null` with only `show` or `hang`.
 - `hang` is the hang analysis (`dbg.inspect.hang()`), or `null`.
@@ -96,12 +99,11 @@ The result is `{show, report, hang, verbose}`:
     "warnings": [],
     "backtrace": ["..."]
   },
-  "hang": null,
-  "verbose": true
+  "hang": null
 }
 ```
 
-When `!analyze` returns no record, because it failed or was refused, the response is an error with code `-32000`. The error's `message` is the first error line, and its `data` holds `output` and `status`.
+When `hang` or `show` is given and the target is not a kernel (a user-mode minidump or process), the response is an error with code `-32000`.
 
 ### status
 
@@ -109,7 +111,7 @@ Returns the run state, the `RunStatus` record that `status` in `execute`'s resul
 
 ### shutdown
 
-Releases the target as `q` does at the prompt: the server removes its breakpoints, resumes a live target, and exits. Closing stdin and a termination signal (Ctrl+C, `SIGTERM`, `SIGHUP`) have the same effect. `q` itself is refused over JSON-RPC. The method returns `null` and takes no parameters.
+Releases the target as `q` does at the prompt: the server removes its breakpoints, resumes a live target, and exits. Closing stdin and a termination signal (Ctrl+C, `SIGTERM`, `SIGHUP`) have the same effect. `q` itself is refused over JSON-RPC. The refusal's text names MCP's `close` tool, because the REPL treats a JSON-RPC client as an MCP client. The method returns `null` and takes no parameters.
 
 ## Records
 
@@ -133,6 +135,6 @@ Run control works as in the [MCP server](mcp.md#run-control). A resuming command
 | `-32601` | There is no method with that name. |
 | `-32602` | A parameter is missing, has the wrong type, or is not one that the method takes. `params` must be an object. |
 | `-32603` | The request failed inside the server. The server keeps running. |
-| `-32000` | `analyze`: the command returned no record. |
+| `-32000` | `analyze`: `hang` or `show` needs a kernel target. |
 
 A command that fails in `execute` is not a JSON-RPC error. Its result has `ok` set to false.
