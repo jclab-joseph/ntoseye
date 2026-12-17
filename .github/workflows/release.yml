@@ -40,6 +40,11 @@ permissions:
 #
 # If there's a prerelease-style suffix to the version, then the release(s)
 # will be marked as a prerelease.
+#
+# Project-owned: with the repository variable RELEASE_GITHUB_ONLY set to
+# 'true' (Settings > Secrets and variables > Actions > Variables), a tag
+# makes only the GitHub Release: crates.io, PyPI and the docs deploy are
+# skipped, so a fork without those publishers can still release.
 on:
   pull_request:
   push:
@@ -144,7 +149,7 @@ jobs:
       # published, rather than failing in publish-crate after the GitHub
       # release and the PyPI upload.
       - name: Check the crates exist on crates.io
-        if: needs.plan.outputs.publishing == 'true'
+        if: needs.plan.outputs.publishing == 'true' && vars.RELEASE_GITHUB_ONLY != 'true'
         run: |
           for crate in ntoseye-macros ntoseye; do
             status="$(curl -s -o /dev/null -w '%{http_code}' -A 'ntoseye release workflow' "https://crates.io/api/v1/crates/$crate")"
@@ -493,7 +498,7 @@ jobs:
       - plan
       - validate-release
       - host
-    if: ${{ needs.plan.outputs.publishing == 'true' && needs.host.result == 'success' }}
+    if: ${{ needs.plan.outputs.publishing == 'true' && needs.host.result == 'success' && vars.RELEASE_GITHUB_ONLY != 'true' }}
     runs-on: ubuntu-22.04
     environment: release
     permissions:
@@ -545,7 +550,7 @@ jobs:
       - validate-release
       - build-python-wheels
       - host
-    if: ${{ needs.plan.outputs.publishing == 'true' && needs.host.result == 'success' }}
+    if: ${{ needs.plan.outputs.publishing == 'true' && needs.host.result == 'success' && vars.RELEASE_GITHUB_ONLY != 'true' }}
     runs-on: ubuntu-22.04
     environment: release
     permissions:
@@ -572,7 +577,7 @@ jobs:
     needs:
       - plan
       - host
-    if: ${{ needs.plan.outputs.publishing == 'true' && needs.host.result == 'success' }}
+    if: ${{ needs.plan.outputs.publishing == 'true' && needs.host.result == 'success' && vars.RELEASE_GITHUB_ONLY != 'true' }}
     runs-on: ubuntu-22.04
     concurrency:
       group: deploy-docs
