@@ -9,6 +9,8 @@ use std::path::PathBuf;
 use crate::hosts::dap;
 #[cfg(feature = "gdbserver")]
 use crate::hosts::gdbserver;
+#[cfg(feature = "jsonrpc")]
+use crate::hosts::jsonrpc;
 #[cfg(feature = "mcp")]
 use crate::hosts::mcp;
 use crate::hosts::repl::native;
@@ -186,6 +188,17 @@ enum Command {
     /// names, and then serves one client at a time until you interrupt it.
     #[cfg(feature = "gdbserver")]
     Gdbserver(GdbserverCommand),
+    /// Serve JSON-RPC 2.0 over stdin and stdout, with each command's result
+    /// as JSON
+    ///
+    /// The server attaches to the target that --backend/--connect/--dump
+    /// names, and then reads one request per line of stdin and writes one
+    /// response per line of stdout. `execute` runs a REPL line and returns
+    /// its text with each command's record, `analyze` returns the !analyze
+    /// report, `status` the run state, and `shutdown` (or the end of stdin)
+    /// releases the target and exits.
+    #[cfg(feature = "jsonrpc")]
+    Jsonrpc,
 }
 
 #[cfg(feature = "mcp")]
@@ -618,6 +631,16 @@ fn run(cli: Cli) -> Result<i32> {
                 };
                 gdbserver::run(spec, &gdbserver_args.listen)
             }
+            // Like gdbserver, the command line names the target: the
+            // protocol has no request that attaches.
+            #[cfg(feature = "jsonrpc")]
+            Command::Jsonrpc => {
+                let spec = match args.dump.as_ref() {
+                    Some(dump) => TargetSpec::Dump(dump.clone()),
+                    None => live_spec(&args, backend),
+                };
+                jsonrpc::run(spec)
+            }
         };
         return result.map(|()| 0);
     }
@@ -750,6 +773,8 @@ mod tests {
             "dap",
             #[cfg(feature = "gdbserver")]
             "gdbserver",
+            #[cfg(feature = "jsonrpc")]
+            "jsonrpc",
         ];
         let paths = ["symbols one", "status", "symbols-three"];
         for command in commands {

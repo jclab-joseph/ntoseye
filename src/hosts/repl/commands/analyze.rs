@@ -1485,6 +1485,33 @@ enum AnalysisBody {
     Hang(HangReport),
 }
 
+/// What the text shows, as the records the SDK's `triage()`, `hang()` and
+/// `decode_bugcheck()` return: `{show, report, hang, verbose}`, `show` the
+/// decoded `-show` bugcheck and `report` or `hang` the body, each `null`
+/// when the line did not ask for it. `verbose` (`-v`) changes only how much
+/// of the report the text shows; the record is whole either way.
+#[cfg(feature = "jsonrpc")]
+impl crate::hosts::value::ToValue for Analysis {
+    fn to_value(&self) -> crate::hosts::value::Value {
+        use crate::hosts::value::{Plain, ToValue, Value};
+        let (report, hang) = match &self.body {
+            Some(AnalysisBody::Report(report)) => (ToValue::<Plain>::to_value(report), Value::Null),
+            Some(AnalysisBody::Hang(hang)) => (Value::Null, ToValue::<Plain>::to_value(hang)),
+            None => (Value::Null, Value::Null),
+        };
+        Value::Object(vec![
+            ("show", ToValue::<Plain>::to_value(&self.show)),
+            ("report", report),
+            ("hang", hang),
+            ("verbose", Value::Bool(self.verbose)),
+        ])
+    }
+    // Not an SDK result: the SDK has `triage()`, `hang()` and
+    // `decode_bugcheck()` instead.
+    #[cfg(feature = "python-stubs")]
+    const HINT: pyo3::inspect::PyStaticExpr = pyo3::type_hint_identifier!("builtins", "dict");
+}
+
 impl Render for Analysis {
     fn render(&self, state: &mut ReplState<'_>, (): ()) {
         let arch = state.ctx.target.arch();
