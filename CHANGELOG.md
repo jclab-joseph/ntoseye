@@ -15,7 +15,7 @@ Keeping this file:
 
 ## Unreleased
 
-### Fixed
+## v0.54.1 (2026-12-18)
 
 - On a triage dump, `!analyze -v` lists the unloaded drivers with their names and address ranges. They were read 8 bytes early, from the list's count instead of its first entry, so the names were garbled and the ranges were wrong.
 - On a triage dump, the call stack the dump captured reads at its own addresses, from the stack pointer up. It was placed below the stack pointer instead, so the stack above it read only where another part of the dump also held it, and the memory below it read as call-stack bytes from the wrong place.
