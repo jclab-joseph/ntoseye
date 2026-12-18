@@ -601,6 +601,7 @@ fn shaped(push: TokenStream, class: TokenStream, has_impl: bool) -> TokenStream 
         #computed
         crate::hosts::python::record::Value::Record(crate::hosts::python::record::RecordFields {
             fields,
+            #[cfg(feature = "python")]
             class: #class,
         })
     }
@@ -609,7 +610,7 @@ fn shaped(push: TokenStream, class: TokenStream, has_impl: bool) -> TokenStream 
 /// `impl<M> ToValue<M> for Name`.
 fn to_value(name: &Ident, body: TokenStream, hint: TokenStream) -> TokenStream {
     quote! {
-        #[cfg(feature = "python")]
+        #[cfg(any(feature = "python", feature = "jsonrpc"))]
         impl<M> crate::hosts::python::record::ToValue<M> for #name {
             fn to_value(&self) -> crate::hosts::python::record::Value {
                 #body
@@ -1121,8 +1122,9 @@ fn tagged(flags: &Flags, item: &mut ItemEnum) -> Result<TokenStream> {
     let kind_type = format_ident!("__{}RecordKind", unraw(&name));
     let kind_hint = literal_hint(&kinds);
     let variants = quote! {
-        #[cfg(feature = "python")]
+        #[cfg(any(feature = "python", feature = "jsonrpc"))]
         impl crate::hosts::python::record::Variants for #name {
+            #[cfg(feature = "python")]
             type Kind = #kind_type;
 
             fn kind(&self) -> &'static str {
@@ -1140,6 +1142,7 @@ fn tagged(flags: &Flags, item: &mut ItemEnum) -> Result<TokenStream> {
                 }
             }
 
+            #[cfg(feature = "python")]
             fn class(&self) -> crate::hosts::python::record::Wrap {
                 match self {
                     #(#class_arms)*
@@ -1543,7 +1546,7 @@ fn implementation(mut item: ItemImpl) -> Result<TokenStream> {
     Ok(quote! {
         #item
 
-        #[cfg(feature = "python")]
+        #[cfg(any(feature = "python", feature = "jsonrpc"))]
         impl crate::hosts::python::record::RecordImpl for #name {
             fn computed(
                 &self,
